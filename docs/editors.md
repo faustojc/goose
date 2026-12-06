@@ -16,7 +16,7 @@ its source checkout, add `--stdlib` and the directory to the command:
 Besides diagnostics, the server answers hover, go to definition and type
 definition, references, document highlights, rename (with prepare rename),
 document and workspace symbols, completion, signature help, call hierarchy,
-semantic tokens, inlay hints, code lenses,
+semantic tokens (full, by range, and as a delta), inlay hints, code lenses,
 folding and selection ranges, quick fixes, and formatting of a document, a
 range or a line as `}` or `;` is typed. The quick fixes remove a redundant
 `&`, all of a file's at once as a `source.fixAll` action, and offer the names

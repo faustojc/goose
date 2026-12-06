@@ -1,7 +1,7 @@
 // Goose compiler — the language server's features (docs/design/
 // language_server.md §6), each a request answered from a root's analysis:
 // hover, go to definition, references and rename, document and workspace
-// symbols, call hierarchy, semantic tokens,
+// symbols, call hierarchy, semantic tokens (full, range and delta),
 // signature help, inlay hints, folding ranges, selection ranges, completion,
 // code lens, and formatting of a document, a range or a line (the editing
 // features are lsp_editing.h's). Every one takes the request's params and
@@ -1254,15 +1254,16 @@ inline int SemanticTokenOf(const Located &loc, const Occurrence &occ, int &modif
     return -1;
 }
 
-inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
-    Located loc;
-    if (!Locate(ws, params, loc, false)) return false;
+// The tokens of the occurrences starting in [from, to) of the file's text,
+// encoded as the protocol has them: five integers a token, its line and
+// start relative to the token before it.
+inline vector<int64_t> SemanticTokenData(const Located &loc, size_t from = 0, size_t to = SIZE_MAX) {
     auto &f = *loc.fi;
-    j.BeginObject();
-    j.Key("data");
-    j.BeginArray();
+    vector<int64_t> data;
     int64_t lastline = 0, lastchar = 0;
     for (auto &occ : f.occs) {
+        if (occ.start < from) continue;
+        if (occ.start >= to) break;
         int modifiers;
         auto type = SemanticTokenOf(loc, occ, modifiers);
         if (type < 0) continue;
@@ -1271,16 +1272,106 @@ inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
         auto startbyte = occ.start - f.text.linestarts[(size_t)line];
         auto length = ProtocolCol(ltext, startbyte + occ.len) - character;
         if (length <= 0) continue;
-        j.Int(line - lastline);
-        j.Int(line == lastline ? character - lastchar : character);
-        j.Int(length);
-        j.Int(type);
-        j.Int(modifiers);
+        data.insert(data.end(), { line - lastline, line == lastline ? character - lastchar : character,
+                                  length, (int64_t)type, (int64_t)modifiers });
         lastline = line;
         lastchar = character;
     }
+    return data;
+}
+
+inline void WriteInts(JsonOut &j, const int64_t *begin, const int64_t *end) {
+    j.BeginArray();
+    for (auto p = begin; p < end; p++) j.Int(*p);
+    j.EndArray();
+}
+
+// A full result, kept with a new result id under the document's URI for a
+// delta to be taken from later.
+inline void WriteFullTokens(Workspace &ws, const string &uri, vector<int64_t> data, JsonOut &j) {
+    auto &sent = ws.senttokens[uri];
+    sent.resultid = to_string(++ws.tokenresults);
+    sent.data = std::move(data);
+    j.BeginObject();
+    j.Member("resultId", sent.resultid);
+    j.Key("data");
+    WriteInts(j, sent.data.data(), sent.data.data() + sent.data.size());
+    j.EndObject();
+}
+
+inline string RequestUri(const Json &params) {
+    auto td = params.Get("textDocument");
+    return JsonStr(td ? td->Get("uri") : nullptr);
+}
+
+// `textDocument/semanticTokens/full`.
+inline bool SemanticTokens(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc, false)) return false;
+    WriteFullTokens(ws, RequestUri(params), SemanticTokenData(loc), j);
+    return true;
+}
+
+// `textDocument/semanticTokens/range`: the tokens starting in the range,
+// for the part of a large file the editor shows; not kept for deltas.
+inline bool SemanticTokensRange(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc, false)) return false;
+    auto range = params.Get("range");
+    auto s = range ? range->Get("start") : nullptr;
+    auto e = range ? range->Get("end") : nullptr;
+    if (!s || !e) return false;
+    auto &t = loc.fi->text;
+    auto from = t.OffsetOfPosition(JsonInt(s->Get("line")), JsonInt(s->Get("character")));
+    auto to = t.OffsetOfPosition(JsonInt(e->Get("line")), JsonInt(e->Get("character")));
+    auto data = SemanticTokenData(loc, from, to);
+    j.BeginObject();
+    j.Key("data");
+    WriteInts(j, data.data(), data.data() + data.size());
+    j.EndObject();
+    return true;
+}
+
+// `textDocument/semanticTokens/full/delta`: the change from the tokens sent
+// under `previousResultId`, as one edit replacing the integers between the
+// prefix and the suffix the two have in common (none when they agree), or
+// the full tokens where that result is not the one kept.
+inline bool SemanticTokensDelta(Workspace &ws, const Json &params, JsonOut &j) {
+    Located loc;
+    if (!Locate(ws, params, loc, false)) return false;
+    auto uri = RequestUri(params);
+    auto data = SemanticTokenData(loc);
+    auto it = ws.senttokens.find(uri);
+    if (it == ws.senttokens.end() || it->second.resultid != JsonStr(params.Get("previousResultId"))) {
+        WriteFullTokens(ws, uri, std::move(data), j);
+        return true;
+    }
+    auto &old = it->second.data;
+    // Compared by whole tokens, so an edit never splits one.
+    size_t prefix = 0;
+    while (prefix + 5 <= old.size() && prefix + 5 <= data.size() &&
+           equal(old.begin() + (ptrdiff_t)prefix, old.begin() + (ptrdiff_t)prefix + 5, data.begin() + (ptrdiff_t)prefix))
+        prefix += 5;
+    size_t suffix = 0;
+    while (suffix + 5 <= old.size() - prefix && suffix + 5 <= data.size() - prefix &&
+           equal(old.end() - (ptrdiff_t)suffix - 5, old.end() - (ptrdiff_t)suffix, data.end() - (ptrdiff_t)suffix - 5))
+        suffix += 5;
+    it->second.resultid = to_string(++ws.tokenresults);
+    j.BeginObject();
+    j.Member("resultId", it->second.resultid);
+    j.Key("edits");
+    j.BeginArray();
+    if (old.size() != data.size() || prefix != old.size()) {
+        j.BeginObject();
+        j.Member("start", (int64_t)prefix);
+        j.Member("deleteCount", (int64_t)(old.size() - prefix - suffix));
+        j.Key("data");
+        WriteInts(j, data.data() + prefix, data.data() + data.size() - suffix);
+        j.EndObject();
+    }
     j.EndArray();
     j.EndObject();
+    old = std::move(data);
     return true;
 }
 

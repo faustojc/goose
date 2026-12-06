@@ -7,8 +7,8 @@ signature help at every identifier start and at every position right after a
 `.` (found lexically, outside comments and strings), and the incoming and
 outgoing calls of a function named there, asks semantic tokens,
 document symbols, folding ranges, inlay hints and code lenses once, the
-document highlights and type definitions at every position, the code
-actions for every diagnostic and the
+document highlights and type definitions at every position, semantic tokens
+by range and as a delta, the code actions for every diagnostic and the
 fix-all action, and range formatting of the whole file, sends a
 burst of ten random one-character edits and waits for their diagnostics, puts
 the text back and waits for the diagnostics to be the first ones again, and
@@ -430,8 +430,13 @@ def sweep_file(item):
         whole = {"start": {"line": 0, "character": 0}, "end": {"line": len(doc.starts), "character": 0}}
         for method in PER_FILE:
             timed(method, {**td, "range": whole} if method == "textDocument/inlayHint" else td)
-        # The quick fixes for every diagnostic, and the fix-all action; and
-        # the whole file formatted as a range.
+        # The tokens of the whole file by range, and as a delta from the full
+        # tokens just asked; the quick fixes for every diagnostic, and the
+        # fix-all action; and the whole file formatted as a range.
+        timed("textDocument/semanticTokens/range", {**td, "range": whole})
+        full = timed("textDocument/semanticTokens/full", td).get("result") or {}
+        if full.get("resultId"):
+            timed("textDocument/semanticTokens/full/delta", {**td, "previousResultId": full["resultId"]})
         for d in first:
             timed("textDocument/codeAction", {**td, "range": d["range"], "context": {"diagnostics": [d]}})
         timed("textDocument/codeAction", {**td, "range": whole,

@@ -1015,8 +1015,9 @@ def check_lsp_protocol(exe, base):
 def check_editor_features(client, fixtures, open_fixture, queries, fail):
     """Document highlights, type definitions, prepare rename and quick fixes
     (the queries of editor.goose and the editor_unknown fixtures); the fix-all
-    action; and formatting of a range and on a keystroke, which change only
-    the lines asked about."""
+    action; semantic tokens by range and as a delta from the tokens sent
+    before, which applied to them give the full tokens; and formatting of a
+    range and on a keystroke, which change only the lines asked about."""
     editor = fixtures / "editor.goose"
     etext = editor.read_text(encoding="utf-8")
     uri = uri_of(editor)
@@ -1044,6 +1045,45 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
                                                     "context": {"diagnostics": [], "only": ["refactor"]}})
     if got:
         fail("code actions of a kind not offered", got)
+
+    def decode(data):
+        toks, line, char = [], 0, 0
+        for i in range(0, len(data), 5):
+            line += data[i]
+            char = char + data[i + 1] if data[i] == 0 else data[i + 1]
+            toks.append((line, char) + tuple(data[i + 2:i + 5]))
+        return toks
+
+    full = client.request("textDocument/semanticTokens/full", doc)
+    if not full.get("resultId"):
+        fail("semantic tokens without a result id", full)
+    same = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": full["resultId"]})
+    if same.get("edits") != [] or same["resultId"] == full["resultId"]:
+        fail("semantic tokens delta of an unchanged document", same)
+    # A range: exactly the full tokens on its lines.
+    rng = client.request("textDocument/semanticTokens/range", {**doc, "range": {
+        "start": {"line": 20, "character": 0}, "end": {"line": 24, "character": 0}}})
+    want = [t for t in decode(full["data"]) if 20 <= t[0] < 24]
+    if not want or decode(rng["data"]) != want:
+        fail("semantic tokens of a range", {"got": decode(rng["data"]), "want": want})
+    # A line with tokens put in, and the delta from the last result applied.
+    changed = etext.replace("    let q = make(3);\n", "    let q = make(3);\n    let extra = q.y;\n")
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+                                           "contentChanges": [{"text": changed}]}, request=False)
+    client.diagnostics_for(uri)
+    delta = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": same["resultId"]})
+    data = list(full["data"])
+    for e in delta.get("edits", []):
+        data[e["start"]:e["start"] + e["deleteCount"]] = e.get("data", [])
+    now = client.request("textDocument/semanticTokens/full", doc)
+    if "edits" not in delta or data != now["data"] or len(delta["edits"]) != 1:
+        fail("semantic tokens delta after an edit", delta)
+    stale = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": "stale"})
+    if stale.get("data") != now["data"]:
+        fail("semantic tokens delta from a result not kept", stale)
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 3},
+                                           "contentChanges": [{"text": etext}]}, request=False)
+    client.diagnostics_for(uri)
 
     # Two functions unformatted: a range over the second changes only its
     # lines, a keystroke on a line only that line.
@@ -1139,6 +1179,40 @@ def check_editor_features(client, fixtures, open_fixture, queries, fail):
         client.send("textDocument/didClose", {"textDocument": {"uri": euri}}, request=False)
         client.diagnostics_for(euri)
 
+    # Semantic token results are kept per document: another document's
+    # result id, or one from before the document was closed and opened
+    # again, gets the full tokens; an emptied document's delta deletes them
+    # all; a range with no tokens has none.
+    other = fixtures / "editor_edges.goose"
+    ouri = uri_of(other)
+    ofull = client.request("textDocument/semanticTokens/full", {"textDocument": {"uri": ouri}})
+    efull = client.request("textDocument/semanticTokens/full", doc)
+    got = client.request("textDocument/semanticTokens/full/delta", {"textDocument": {"uri": ouri},
+                                                                    "previousResultId": efull["resultId"]})
+    if got.get("data") != ofull["data"]:
+        fail("semantic tokens delta from another document's result", got)
+    client.send("textDocument/didClose", {"textDocument": {"uri": uri}}, request=False)
+    client.diagnostics_for(uri)   # Closing it clears them.
+    client.send("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "goose", "version": 10,
+                                                          "text": etext}}, request=False)
+    client.diagnostics_for(uri)
+    got = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": efull["resultId"]})
+    if got.get("data") != efull["data"]:
+        fail("semantic tokens delta from before the document was closed", got)
+    latest = got["resultId"]
+    got = client.request("textDocument/semanticTokens/range", {**doc, "range": {
+        "start": {"line": 5, "character": 0}, "end": {"line": 5, "character": 0}}})
+    if got.get("data") != []:
+        fail("semantic tokens of an empty range", got)
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 11},
+                                           "contentChanges": [{"text": ""}]}, request=False)
+    client.diagnostics_for(uri)
+    got = client.request("textDocument/semanticTokens/full/delta", {**doc, "previousResultId": latest})
+    if got.get("edits") != [{"start": 0, "deleteCount": len(efull["data"]), "data": []}]:
+        fail("semantic tokens delta of an emptied document", got)
+    client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 12},
+                                           "contentChanges": [{"text": etext}]}, request=False)
+    client.diagnostics_for(uri)
 
 
 def check_buffer_imports(exe, base):

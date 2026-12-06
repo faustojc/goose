@@ -129,7 +129,11 @@ struct Server {
         for (auto m : SEMANTIC_MODIFIERS) j.Str(m);
         j.EndArray();
         j.EndObject();
-        j.Member("full", true);
+        j.Key("full");
+        j.BeginObject();
+        j.Member("delta", true);
+        j.EndObject();
+        j.Member("range", true);
         j.EndObject();
         j.EndObject();
         j.Key("serverInfo");
@@ -228,6 +232,10 @@ struct Server {
             Respond(m, [&](JsonOut &j) { return WorkspaceSymbols(ws, p, j); });
         } else if (method == "textDocument/semanticTokens/full") {
             Respond(m, [&](JsonOut &j) { return SemanticTokens(ws, p, j); });
+        } else if (method == "textDocument/semanticTokens/full/delta") {
+            Respond(m, [&](JsonOut &j) { return SemanticTokensDelta(ws, p, j); });
+        } else if (method == "textDocument/semanticTokens/range") {
+            Respond(m, [&](JsonOut &j) { return SemanticTokensRange(ws, p, j); });
         } else if (method == "textDocument/documentHighlight") {
             Respond(m, [&](JsonOut &j) { return DocumentHighlights(ws, p, j); });
         } else if (method == "textDocument/typeDefinition") {
