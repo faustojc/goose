@@ -1228,6 +1228,20 @@ inline void CodeGen::EmitExports() {
         }
         Append(code, "}\n\n");
     }
+    // A host's call of exports that a failed check or abort ends rather than
+    // the process (§7.11). The export it was in never reached its own reset
+    // of the entry state, which goes back to the host's turn here.
+    if (library)
+        Append(code, hostexport, "int goose_try(void (*call)(void *ctx), void *ctx, "
+                     "const uint8_t **msg, int64_t *len) {\n"
+                     "    if (gs_entry_state != 1)\n"
+                     "        gs_export_refused(\"goose_try was called by C that Goose code "
+                     "called, before it returned; only a C host may call it, between its "
+                     "calls into Goose\");\n"
+                     "    if (!gs_try(call, ctx, msg, len)) return 0;\n"
+                     "    gs_entry_state = 1;\n"
+                     "    return 1;\n"
+                     "}\n\n");
 }
 
 inline string CodeGen::ExportHeader() {
@@ -1252,7 +1266,9 @@ inline string CodeGen::ExportHeader() {
     header += "#pragma pack(pop)\n\n";
     header += "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
               "void goose_init(int argc, char **argv);\n"
-              "void goose_exit(void);\n";
+              "void goose_exit(void);\n"
+              "int goose_try(void (*call)(void *ctx), void *ctx, const uint8_t **msg, "
+              "int64_t *len);\n";
     header += exportprotos;
     header += "#ifdef __cplusplus\n}\n#endif\n";
     return header;
