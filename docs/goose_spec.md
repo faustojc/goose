@@ -3731,9 +3731,32 @@ Goose `main` set up outside the runtime is not undone. Where programs share
 a runtime object, starting one while another is started is a runtime error,
 rather than the first's regions being forgotten.
 
+The header also declares `goose_try`, through which a host calls exports
+so that an abort in them ends the call rather than the process:
+
+```c
+int goose_try(void (*call)(void *ctx), void *ctx, const uint8_t **msg, int64_t *len);
+```
+
+It runs the host's `call(ctx)`, which calls exports. A failed check or
+`abort(msg)` (§9.3) in the Goose code they run ends that `call`, as it ends a
+contained worker (§11.2): `goose_try` returns 1 and sets `*msg` and `*len`
+to the message, what the abort would print after `goose runtime error: `,
+including its location and without a newline. The bytes belong to the
+runtime and stay valid until the next `goose_try` or `goose_exit`. A `call`
+that returns makes `goose_try` return 0, with `*msg` null and `*len` 0.
+Either way exports may be called again afterwards. Nothing the ended call
+did is undone: what it wrote through its parameters and to globals stays
+written, and resources it opened through `extern fn` stay open. Guard-page
+hits, native stack exhaustion, `exit(code)`, the runtime's own failures, and
+an abort outside `goose_try` still end the process. `goose_try` is called as
+an export is, by the C host on the initializing thread between its calls
+into Goose; a `goose_try` inside another's `call` is a runtime error.
+
 An exported C symbol is emitted as written, as an `extern` one is, and must be a
 C identifier that is not a C keyword and that the program does not otherwise
-reserve (`main`, `goose_init`, `goose_exit`, or a name beginning with `gs_`).
+reserve (`main`, `goose_init`, `goose_exit`, `goose_try`, or a name beginning
+with `gs_`).
 
 The wrapper calls the normal generated Goose specialization, not its hidden
 internal C signature. This keeps Goose's stack argument and other compiler
@@ -4264,7 +4287,8 @@ Violations are compile errors. There is no escape hatch in v1.
 
 The runtime aborts (prints a message and exits; an abort cannot be caught)
 on each of the following. In a contained worker (§11.2), each of them except
-the last two ends only that worker:
+the last two ends only that worker, and in a C host's `goose_try` (§7.11)
+only that call:
 
 * array/slice indexing out of bounds (elided wherever the compiler proves it
   cannot fire, §10.5; can be disabled wholesale in a designated unsafe-fast
@@ -4888,7 +4912,8 @@ relative of the Linda tuple-space / coordination style.
   message for `thread_wait` instead of printing it. The program and other
   workers keep running. Resources it opened through `extern fn` stay open.
   Guard-page hits, native stack exhaustion, `exit(code)`, and the runtime's
-  own failures still end the program, as does any abort on main's thread.
+  own failures still end the program, as does any abort on main's thread
+  outside a C host's `goose_try` (§7.11).
   A worker it starts with `thread_spawn` is not contained.
 * A worker's return releases its copied arguments, stack block, every reserved
   and committed data-stack region, and active-worker record, whether or not
@@ -4900,7 +4925,10 @@ relative of the Linda tuple-space / coordination style.
   the Goose cleanup has completed. A child worker owns its storage
   independently and may outlive the worker that spawned it. Queued messages
   belong to their queues and remain available to receivers after the sender
-  exits. Workers still running when `main` returns are killed.
+  exits. Workers still running when `main` returns are killed, except in a
+  build for a C host (`--header`, §7.11), where `main` returning ends only
+  `goose_init`: its workers keep running between the host's export calls,
+  and must have ended by `goose_exit`.
 * A thread program is an instance of the program with globals of its own.
   At `thread_spawn`, every global the worker's program uses is copied from
   the spawning instance, in the same way as the arguments, and the worker

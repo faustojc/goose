@@ -6734,6 +6734,18 @@ another thread is not told apart. An `extern fn` that names an export's own
 C symbol, which would make the same call from Goose code, is refused by the
 checker (`CheckExport`).
 
+**Containing an export call.** `goose_try` requires state 1 as an export
+does, then has the runtime's `gs_try` run the host's callback with
+`gs_contain` pointing at a static `gs_contained`, so that `gs_fail` keeps
+the message and jumps back there, as for a contained worker
+(`gs_run_contained`). The record is static rather than on `gs_try`'s frame
+so that what `gs_fail` writes to it is not left indeterminate by the jump.
+The export that aborted never reached its own reset of `gs_entry_state`,
+so `goose_try` puts back 1. Nothing else needs putting back: the next
+export enters at `gs_sp` 0 over the same stacks, and the main program's
+regions stay its own until `goose_exit`. The message is freed at the next
+`gs_try` or in `gs_rt_release`.
+
 **Native stacks.** Recursion consumes only the native call stack (spec
 §7.8), whose size is set when its thread starts. A worker reserves
 `GS_THREAD_STACK` (8 MB) where the system's default is less, as on macOS

@@ -4456,7 +4456,11 @@ memory divided by the size of a typical message.
 
 A worker's return releases everything it owned, whether or not anyone
 waits for it. Queued messages outlive their sender. Workers still running
-when `main` returns are killed. A global that is not flat is an error in
+when `main` returns are killed, except in a library built for a C host
+(`--header`, [24](#export-fn)): there `main` runs inside `goose_init`, and
+the workers it starts keep running between the host's export calls, a pool
+the exports can hand work to, until they end; they must have ended by
+`goose_exit`. A global that is not flat is an error in
 any function a `thread_fn` reaches, unless it is a `let` whose references
 all lead to static data, as a string literal's do. Programs with threads
 need a real C compiler (`goose build`), since the in-process TinyCC
@@ -4491,7 +4495,7 @@ fn main() {
 ```
 
 Stack overflow, `exit(code)`, and aborts on main's thread still end the
-program. A worker that a contained worker starts with `thread_spawn` is
+program, except in a C host's `goose_try` ([24](#export-fn)). A worker that a contained worker starts with `thread_spawn` is
 not contained. Files and other resources opened through `extern fn` stay
 open. Spec §11.2.
 
@@ -4750,7 +4754,27 @@ while a worker of the program still runs. `goose build --shared --header
 hello.h hello.goose` builds the same C straight into a shared library
 (`libhello.so`, `libhello.dylib` or `hello.dll`) with the header beside the
 source ([command_line.md §3](command_line.md#3-building-an-executable)).
-Spec §7.11.
+
+A failed check or `abort(msg)` in an export ends the host's process, unless
+the host makes the call through `goose_try`, which the header also
+declares. It runs a host function that calls exports, and an abort in them
+ends only that call: `goose_try` returns 1 with the message, as
+`thread_wait(id, msg)` gives a contained worker's
+([22](#contained-workers)), and the exports may be called again. The
+message belongs to the runtime until the next `goose_try` or `goose_exit`.
+
+```c
+static void call_c_add(void *sum) { *(int32_t *)sum = c_add(20, 22); }
+
+int32_t sum = 0;
+const uint8_t *msg;
+int64_t len;
+if (goose_try(call_c_add, &sum, &msg, &len))
+    fprintf(stderr, "failed: %.*s\n", (int)len, (const char *)msg);
+```
+
+Nothing the ended call did is undone, and stack overflow, `exit(code)` and
+the runtime's own errors still end the process. Spec §7.11.
 
 ---
 

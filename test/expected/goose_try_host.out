@@ -1,0 +1,11 @@
+7 58
+main: calls 3
+at(2) = 7
+at(3) failed: index 3 out of bounds (length 3) (goose_try.goose:10)
+check(4) = 58
+check(0) failed: assert failed (goose_try.goose:19)
+stop(1) failed: stop asked to stop (goose_try.goose:25)
+stop(0) = 0
+1000 more failed checks: 1000
+c_at(1) = 6, c_check(5) = 60, calls 1011
+host done

@@ -105,6 +105,30 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
     gs_end(1);
 }
 
+/* A C host's goose_try (§7.11): runs call(ctx) on main's thread contained
+   as gs_run_contained runs a worker, an abort in it returning here. Whether
+   it aborted, the message then in *msg and *len; it stays in gs_tried until
+   the next call or the program's end (gs_rt_release). Static, not on this
+   frame: what gs_fail writes to it before the jump is not left
+   indeterminate by it. */
+static gs_contained gs_tried;
+
+GS_API int gs_try(void (*call)(void *), void *ctx, const uint8_t **msg, int64_t *len) {
+    if (gs_contain) gs_panic("goose_try was called inside a goose_try's call");
+    free(gs_tried.msg);
+    gs_tried.msg = NULL;
+    gs_tried.len = 0;
+    if (gs_setjmp(gs_tried.jump)) gs_contain = NULL;
+    else {
+        gs_contain = &gs_tried;
+        call(ctx);
+        gs_contain = NULL;
+    }
+    *msg = gs_tried.msg;
+    *len = gs_tried.len;
+    return gs_tried.msg != NULL;
+}
+
 /* gs_fail with the message printf formats. */
 static GS_NORETURN void gs_failf(const char *file, int line, const char *fmt, ...) {
     char buf[512];
@@ -1687,6 +1711,8 @@ GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
 static void gs_rt_release(void) {
     gs_release_regions();
     gs_fault_uninstall();
+    free(gs_tried.msg);
+    gs_tried.msg = NULL;
     gs_argc = 0;
     gs_argv = NULL;
 }

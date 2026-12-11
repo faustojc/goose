@@ -1043,6 +1043,11 @@ GS_API void gs_release_regions(void);
    what handled faults before the runtime started does again. A thread
    program still running is a runtime error. */
 GS_API void gs_rt_stop(void);
+/* Runs call(ctx) for a C host (goose_try) so that a failed check or abort
+   in it ends only the call: then it returns 1 and the message, which the
+   runtime keeps until the next gs_try or gs_rt_stop. A gs_try inside
+   another's call is a runtime error. */
+GS_API int gs_try(void (*call)(void *), void *ctx, const uint8_t **msg, int64_t *len);
 
 )GSRT"
 R"GSRT(/* ---------------------------------------------------------------------------
@@ -1562,6 +1567,32 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
     gs_jit_trace();
 #endif
     gs_end(1);
+}
+
+)GSRT"
+R"GSRT(/* A C host's goose_try (§7.11): runs call(ctx) on main's thread contained
+   as gs_run_contained runs a worker, an abort in it returning here. Whether
+   it aborted, the message then in *msg and *len; it stays in gs_tried until
+   the next call or the program's end (gs_rt_release). Static, not on this
+   frame: what gs_fail writes to it before the jump is not left
+   indeterminate by it. */
+static gs_contained gs_tried;
+
+)GSRT"
+R"GSRT(GS_API int gs_try(void (*call)(void *), void *ctx, const uint8_t **msg, int64_t *len) {
+    if (gs_contain) gs_panic("goose_try was called inside a goose_try's call");
+    free(gs_tried.msg);
+    gs_tried.msg = NULL;
+    gs_tried.len = 0;
+    if (gs_setjmp(gs_tried.jump)) gs_contain = NULL;
+    else {
+        gs_contain = &gs_tried;
+        call(ctx);
+        gs_contain = NULL;
+    }
+    *msg = gs_tried.msg;
+    *len = gs_tried.len;
+    return gs_tried.msg != NULL;
 }
 
 )GSRT"
@@ -3272,6 +3303,8 @@ R"GSRT(/* The inverse, on main's thread: its regions and registry, then the faul
 static void gs_rt_release(void) {
     gs_release_regions();
     gs_fault_uninstall();
+    free(gs_tried.msg);
+    gs_tried.msg = NULL;
     gs_argc = 0;
     gs_argv = NULL;
 }

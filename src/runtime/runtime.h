@@ -959,6 +959,11 @@ GS_API void gs_release_regions(void);
    what handled faults before the runtime started does again. A thread
    program still running is a runtime error. */
 GS_API void gs_rt_stop(void);
+/* Runs call(ctx) for a C host (goose_try) so that a failed check or abort
+   in it ends only the call: then it returns 1 and the message, which the
+   runtime keeps until the next gs_try or gs_rt_stop. A gs_try inside
+   another's call is a runtime error. */
+GS_API int gs_try(void (*call)(void *), void *ctx, const uint8_t **msg, int64_t *len);
 
 /* ---------------------------------------------------------------------------
    Dynamic externs (§7.10): the shared libraries the program's extern blocks

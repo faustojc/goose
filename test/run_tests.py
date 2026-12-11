@@ -2272,7 +2272,8 @@ def main():
         # and starts it again over fresh globals and queues, and ending it
         # while a worker still runs is a runtime error. export's and
         # bce_export_entry's call the exports' wrappers, which only a C host
-        # may (§7.11).
+        # may (§7.11). goose_try's calls them through goose_try, where a failed
+        # check or abort ends only the call.
         def host_program(sub, stem, hostc, runs):
             src = HERE / sub / f"{stem}.goose"
             cfile = gendir / f"{stem}.c"
@@ -2299,6 +2300,8 @@ def main():
                     (("export_host", []), ("export_host_early", ["early"])))
         r.show_task(host_program, "optimizer", "bce_export_entry", "bce_export_entry_host.c",
                     (("bce_export_entry_host", []),))
+        r.show_task(host_program, "codegen", "goose_try", "goose_try_host.c",
+                    (("goose_try_host", []), ("goose_try_nested", ["nested"])))
 
         # The same coverage test through clang, release and debug. A compiler
         # that accepts more C than the standard does is not what checks the
