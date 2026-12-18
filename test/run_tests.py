@@ -2289,7 +2289,8 @@ def main():
         # Library builds' C hosts, each built with the C the compiler writes for
         # its program (--header). host_exit's ends the program with goose_exit
         # and starts it again over fresh globals and queues, and ending it
-        # while a worker still runs is a runtime error. export's and
+        # while a worker still runs, on another of the host's threads, or from
+        # C that Goose code called, is a runtime error. export's and
         # bce_export_entry's call the exports' wrappers, which only a C host
         # may (§7.11).
         def host_program(sub, stem, hostc, runs):
@@ -2313,7 +2314,8 @@ def main():
                 if out is not None and r.check_stdout(name, name, out):
                     r.ok(f"host {name}")
         r.show_task(host_program, "threads", "host_exit", "host_exit.c",
-                    (("host_exit_c", []), ("host_exit_live", ["live"])))
+                    (("host_exit_c", []), ("host_exit_live", ["live"]),
+                     ("host_exit_thread", ["thread"]), ("host_exit_inside", ["inside"])))
         r.show_task(host_program, "codegen", "export", "export_host.c",
                     (("export_host", []), ("export_host_early", ["early"])))
         r.show_task(host_program, "optimizer", "bce_export_entry", "bce_export_entry_host.c",

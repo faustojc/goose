@@ -1,0 +1,2 @@
+// The sidecar of host_exit.goose: the C its export end_inside calls.
+c_headers = ["host_exit_hook.h"];

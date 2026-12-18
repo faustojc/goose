@@ -1,0 +1,1 @@
+goose runtime error: goose_exit must be called on the thread the program started on (goose_init's)

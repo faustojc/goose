@@ -3754,8 +3754,9 @@ The header also declares `goose_exit()`, which ends the program: it releases
 what `goose_init` set up (the data stack regions, the queues, and the
 runtime's handling of faults, which returns to the host's), after which
 `goose_init` may start a program in the process again, this one or another
-build of it, as a host that reloads a library does. It must be called from
-the initializing thread, with no thread program of the program still
+build of it, as a host that reloads a library does. It must be called by
+the host from the initializing thread, between its calls into Goose (not
+by C that Goose code called), with no thread program of the program still
 running, which is a runtime error; exported functions may not be called
 again until `goose_init` has. Before `goose_init`, it does nothing. What the
 Goose `main` set up outside the runtime is not undone. Where programs share

@@ -4723,8 +4723,9 @@ it returns (a toolkit's handler, a `qsort` comparator) is a runtime error.
 Where Goose and C must interleave, have the C return to Goose rather than
 call it back. `goose_exit()` ends the program and
 releases what the start set up, so that `goose_init` can start it, or
-another build of it, again in the same process; it is a runtime error
-while a worker of the program still runs. `goose build --shared --header
+another build of it, again in the same process. Like an export, only the
+host calls it, on `goose_init`'s thread, between its calls into Goose; it
+is also a runtime error while a worker of the program still runs. `goose build --shared --header
 hello.h hello.goose` builds the same C straight into a shared library
 (`libhello.so`, `libhello.dylib` or `hello.dll`) with the header beside the
 source ([command_line.md §3](command_line.md#3-building-an-executable)).

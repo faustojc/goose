@@ -1132,8 +1132,19 @@ inline void CodeGen::EmitProgramInit() {
                      "    if (gs_program_initialized) return;\n"
                      "    gs_program_init(argc, argv);\n",
                      MainCall(), "    gs_entry_state = 1;\n}\n\n");
+        // Only the C host ends the program, on the thread it started on, and
+        // between its calls into Goose: elsewhere the thread's entry state is
+        // 0 (another thread) or 2 (Goose code runs below, on the stacks this
+        // would free), and the program would be ended for every thread but
+        // the one still holding it.
         Append(code, hostexport, "void goose_exit(void) {\n"
                      "    if (!gs_program_initialized) return;\n"
+                     "    if (gs_entry_state != 1)\n"
+                     "        gs_panic(gs_entry_state\n"
+                     "            ? \"goose_exit was called by C that Goose code called, before it "
+                     "returned; only a C host may end the program, between its calls into Goose\"\n"
+                     "            : \"goose_exit must be called on the thread the program started on "
+                     "(goose_init's)\");\n"
                      "    gs_entry_state = 0;\n"
                      "    gs_rt_stop();\n"
                      "    gs_aligned_free(gs_stks);\n"

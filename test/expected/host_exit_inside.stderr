@@ -1,0 +1,1 @@
+goose runtime error: goose_exit was called by C that Goose code called, before it returned; only a C host may end the program, between its calls into Goose

@@ -2,7 +2,8 @@
 // host_exit task): the host starts it with goose_init, calls its exports,
 // ends it with goose_exit and starts it again, each start running main over
 // fresh globals and an empty queue; and once ends it while a worker still
-// runs, which is a runtime error. As a fixture, main runs once.
+// runs, which is a runtime error, as ending it on another thread of the
+// host's, or from C that Goose code called, is. As a fixture, main runs once.
 
 struct Note { n: i64 }
 struct Stop { n: i64 }
@@ -26,6 +27,14 @@ export fn bump() -> i64 {
 
 export fn park() {
     thread_spawn(parked);
+}
+
+// The sidecar's C (host_exit_hook.h), which the host has call goose_exit
+// while this export runs.
+extern fn host_end();
+
+export fn end_inside() {
+    host_end();
 }
 
 fn main() {

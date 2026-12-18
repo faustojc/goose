@@ -6761,8 +6761,11 @@ regions on stderr as that thread program ends.
 
 **Ending a program.** A library build (`--header`) ends with `goose_exit`,
 which gives back what `goose_init` took, so that a host can start a program
-in the process again (one it has rebuilt and reloaded, say): main's stack
-block; then `gs_rt_stop`, which refuses while a worker still runs, drops
+in the process again (one it has rebuilt and reloaded, say). It requires
+`gs_entry_state` 1, as an export's wrapper does (below): ended from another
+thread, it would free the queues and clear `gs_program_initialized` while
+the thread that holds the program still runs exports over them. Then it
+releases main's stack block; then `gs_rt_stop`, which refuses while a worker still runs, drops
 the records of the workers that aborted, releases main's regions and
 registry as a worker's end does (`gs_release_regions`) and puts back the
 fault handling the runtime found (`gs_fault_uninstall`); then the queues
