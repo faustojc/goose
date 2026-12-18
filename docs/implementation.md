@@ -6796,9 +6796,12 @@ the message and jumps back there, as for a contained worker
 (`gs_run_contained`). The record is static rather than on `gs_try`'s frame
 so that what `gs_fail` writes to it is not left indeterminate by the jump.
 The export that aborted never reached its own reset of `gs_entry_state`,
-so `goose_try` puts back 1. Nothing else needs putting back: the next
-export enters at `gs_sp` 0 over the same stacks, and the main program's
-regions stay its own until `goose_exit`. The message is freed at the next
+and `goose_try` sets it to 3, failed, rather than back to 1: the globals
+are as the abort left them, so no Goose code may run on them. In state 3
+`goose_try` returns the static `gs_try_failed` message without calling the
+host's callback, and an export's entry check panics with it
+(`gs_export_refused`). `goose_exit` sets the state to 0, and `goose_init`
+runs `gs_init_globals` and `main` again. The message is freed at the next
 `gs_try` or in `gs_rt_release`.
 
 **Native stacks.** Recursion consumes only the native call stack (spec

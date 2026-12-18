@@ -4738,8 +4738,13 @@ the host makes the call through `goose_try`, which the header also
 declares. It runs a host function that calls exports, and an abort in them
 ends only that call: `goose_try` returns 1 with the message, as
 `thread_wait(id, msg)` gives a contained worker's
-([22](#contained-workers)), and the exports may be called again. The
-message belongs to the runtime until the next `goose_try` or `goose_exit`.
+([22](#contained-workers)). The message belongs to the runtime until the
+next `goose_try` or `goose_exit`. The program's globals may then be half
+updated, so it is failed: `goose_try` refuses every later call, and an
+export called directly ends the process, until the host calls `goose_exit`
+and `goose_init`, which start the program again from fresh globals. A
+program whose workers are still running cannot be ended, so it stays
+failed.
 
 ```c
 static void call_c_add(void *sum) { *(int32_t *)sum = c_add(20, 22); }
@@ -4751,8 +4756,9 @@ if (goose_try(call_c_add, &sum, &msg, &len))
     fprintf(stderr, "failed: %.*s\n", (int)len, (const char *)msg);
 ```
 
-Nothing the ended call did is undone, and stack overflow, `exit(code)` and
-the runtime's own errors still end the process. Spec §7.11.
+Nothing the ended call did outside the program is undone, and stack
+overflow, `exit(code)` and the runtime's own errors still end the process.
+Spec §7.11.
 
 ---
 

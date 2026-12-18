@@ -1189,14 +1189,24 @@ inline void CodeGen::EmitExports() {
         Append(exportprotos, ret, " ", sf->cname, "(", params, ");\n");
         if (!refusal) {
             refusal = true;
+            // After goose_try caught an abort, the program's globals are as
+            // the abort left them, perhaps half updated, and its defers did
+            // not run: no Goose code runs on them until goose_exit and
+            // goose_init have started the program again (§7.11).
+            if (library)
+                Append(code, "static const char gs_try_failed[] = \"a call through goose_try "
+                             "aborted, which left the program's globals as the abort found "
+                             "them; call goose_exit and goose_init before calling into it "
+                             "again\";\n\n");
             Append(code, "static GS_NORETURN void gs_export_refused(const char *reentered) {\n"
                          "    if (!gs_program_initialized)\n"
                          "        gs_panic(\"goose_init must be called before exported functions\");\n"
                          "    if (!gs_entry_state)\n"
                          "        gs_panic(\"exported functions must be called on the thread the "
-                         "program started on (goose_init's)\");\n"
-                         "    gs_panic(reentered);\n"
-                         "}\n\n");
+                         "program started on (goose_init's)\");\n",
+                   library ? "    if (gs_entry_state == 3) gs_panic(gs_try_failed);\n" : "",
+                   "    gs_panic(reentered);\n"
+                   "}\n\n");
         }
         Append(code, hostexport, ret, " ", sf->cname, "(", params, ") {\n"
                      "    if (gs_entry_state != 1)\n"
@@ -1230,16 +1240,23 @@ inline void CodeGen::EmitExports() {
     }
     // A host's call of exports that a failed check or abort ends rather than
     // the process (§7.11). The export it was in never reached its own reset
-    // of the entry state, which goes back to the host's turn here.
+    // of the entry state, which becomes the failed one (3) here: every later
+    // goose_try returns gs_try_failed, and every export ends the process
+    // with it, until goose_exit.
     if (library)
         Append(code, hostexport, "int goose_try(void (*call)(void *ctx), void *ctx, "
                      "const uint8_t **msg, int64_t *len) {\n"
+                     "    if (gs_entry_state == 3) {\n"
+                     "        *msg = (const uint8_t *)gs_try_failed;\n"
+                     "        *len = (int64_t)sizeof gs_try_failed - 1;\n"
+                     "        return 1;\n"
+                     "    }\n"
                      "    if (gs_entry_state != 1)\n"
                      "        gs_export_refused(\"goose_try was called by C that Goose code "
                      "called, before it returned; only a C host may call it, between its "
                      "calls into Goose\");\n"
                      "    if (!gs_try(call, ctx, msg, len)) return 0;\n"
-                     "    gs_entry_state = 1;\n"
+                     "    gs_entry_state = 3;\n"
                      "    return 1;\n"
                      "}\n\n");
 }

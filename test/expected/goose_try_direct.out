@@ -1,0 +1,4 @@
+7 58
+main: calls 3
+at(2) = 7
+at(3) failed: index 3 out of bounds (length 3) (goose_try.goose:11)

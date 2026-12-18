@@ -3775,10 +3775,19 @@ contained worker (§11.2): `goose_try` returns 1 and sets `*msg` and `*len`
 to the message, what the abort would print after `goose runtime error: `,
 including its location and without a newline. The bytes belong to the
 runtime and stay valid until the next `goose_try` or `goose_exit`. A `call`
-that returns makes `goose_try` return 0, with `*msg` null and `*len` 0.
-Either way exports may be called again afterwards. Nothing the ended call
-did is undone: what it wrote through its parameters and to globals stays
-written, and resources it opened through `extern fn` stay open. Guard-page
+that returns makes `goose_try` return 0, with `*msg` null and `*len` 0, and
+exports may be called again. A call that ended leaves the program failed:
+its globals are as the abort found them, perhaps half updated, and its
+defers did not run, so no Goose code runs on them again. Until `goose_exit`,
+a `goose_try` returns 1 without calling `call`, its message saying so, and
+an export called directly is a runtime error. `goose_exit` and then
+`goose_init` start the program again, with its globals set up anew (above).
+A worker still running then keeps `goose_exit` from ending the program, as
+it always does, and nothing can tell it to stop, so such a program stays
+failed.
+Nothing outside the runtime is undone: what the ended call wrote through
+its parameters stays written, and resources it opened through `extern fn`
+stay open. Guard-page
 hits, native stack exhaustion, `exit(code)`, the runtime's own failures, and
 an abort outside `goose_try` still end the process. `goose_try` is called as
 an export is, by the C host on the initializing thread between its calls

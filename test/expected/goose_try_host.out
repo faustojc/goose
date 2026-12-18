@@ -1,11 +1,18 @@
 7 58
 main: calls 3
 at(2) = 7
-at(3) failed: index 3 out of bounds (length 3) (goose_try.goose:10)
+at(3) failed: index 3 out of bounds (length 3) (goose_try.goose:11)
+check(4) failed: a call through goose_try aborted, which left the program's globals as the abort found them; call goose_exit and goose_init before calling into it again
+1000 more calls refused: 1000
+7 58
+main: calls 3
 check(4) = 58
-check(0) failed: assert failed (goose_try.goose:19)
-stop(1) failed: stop asked to stop (goose_try.goose:25)
+check(0) failed: assert failed (goose_try.goose:20)
+7 58
+main: calls 3
+stop(1) failed: stop asked to stop (goose_try.goose:26)
+7 58
+main: calls 3
 stop(0) = 0
-1000 more failed checks: 1000
-c_at(1) = 6, c_check(5) = 60, calls 1011
+c_at(1) = 6, c_check(5) = 60, calls 6
 host done

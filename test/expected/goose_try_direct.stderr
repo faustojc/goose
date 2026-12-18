@@ -1,0 +1,1 @@
+a call through goose_try aborted, which left the program's globals as the abort found them; call goose_exit and goose_init before calling into it again

@@ -1,7 +1,8 @@
 // The exports a C host calls through goose_try: test/codegen/goose_try_host.c
 // (run_tests.py's host_program task) has a failed bounds check, an assert
-// and an abort(msg) in them end only the call that hit it, and then calls
-// them again. As a fixture, main calls each once without failing.
+// and an abort(msg) in them end only the call that hit it, and calls them
+// again after goose_exit and goose_init, which set `calls` up anew. As a
+// fixture, main calls each once without failing.
 
 var calls: i64;
 

@@ -2320,7 +2320,8 @@ def main():
         r.show_task(host_program, "optimizer", "bce_export_entry", "bce_export_entry_host.c",
                     (("bce_export_entry_host", []),))
         r.show_task(host_program, "codegen", "goose_try", "goose_try_host.c",
-                    (("goose_try_host", []), ("goose_try_nested", ["nested"])))
+                    (("goose_try_host", []), ("goose_try_direct", ["direct"]),
+                     ("goose_try_nested", ["nested"])))
 
         # The same coverage test through clang, release and debug. A compiler
         # that accepts more C than the standard does is not what checks the
