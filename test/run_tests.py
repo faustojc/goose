@@ -2319,6 +2319,8 @@ def main():
                     (("export_host", []), ("export_host_early", ["early"])))
         r.show_task(host_program, "optimizer", "bce_export_entry", "bce_export_entry_host.c",
                     (("bce_export_entry_host", []),))
+        r.show_task(host_program, "threads", "goose_stop", "goose_stop_host.c",
+                    (("goose_stop_host", []), ("goose_stop_healthy", ["healthy"])))
         r.show_task(host_program, "codegen", "goose_try", "goose_try_host.c",
                     (("goose_try_host", []), ("goose_try_direct", ["direct"]),
                      ("goose_try_nested", ["nested"])))

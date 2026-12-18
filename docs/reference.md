@@ -4742,9 +4742,10 @@ ends only that call: `goose_try` returns 1 with the message, as
 next `goose_try` or `goose_exit`. The program's globals may then be half
 updated, so it is failed: `goose_try` refuses every later call, and an
 export called directly ends the process, until the host calls `goose_exit`
-and `goose_init`, which start the program again from fresh globals. A
-program whose workers are still running cannot be ended, so it stays
-failed.
+and `goose_init`, which start the program again from fresh globals. While
+its workers run, `goose_exit` cannot end it: `goose_stop(ms)` ends each
+where it next uses a queue or waits for a worker, and returns 0 once none
+runs, or 1 if one still did after `ms` milliseconds.
 
 ```c
 static void call_c_add(void *sum) { *(int32_t *)sum = c_add(20, 22); }

@@ -1259,6 +1259,28 @@ inline void CodeGen::EmitExports() {
                      "    gs_entry_state = 3;\n"
                      "    return 1;\n"
                      "}\n\n");
+    // Ends the workers of a failed program, so that goose_exit may end it
+    // (§7.11): those waiting on one of its queues are woken for it.
+    if (library) {
+        vector<string> qnames;
+        for (auto &[m, q] : queues) qnames.push_back(q);
+        sort(qnames.begin(), qnames.end());
+        string qs;
+        for (auto &q : qnames) Append(qs, qs.empty() ? "" : ", ", "&", q);
+        if (!qs.empty()) Append(code, "static gs_queue *const gs_stop_queues[] = { ", qs, " };\n\n");
+        Append(code, hostexport, "int goose_stop(int64_t ms) {\n"
+                     "    if (gs_entry_state != 3) {\n"
+                     "        if (gs_entry_state == 1)\n"
+                     "            gs_panic(\"goose_stop ends the workers of a program a goose_try "
+                     "call left failed, and this one has not failed\");\n"
+                     "        gs_export_refused(\"goose_stop was called by C that Goose code "
+                     "called, before it returned; only a C host may call it, between its "
+                     "calls into Goose\");\n"
+                     "    }\n"
+                     "    return gs_stop(", qs.empty() ? "NULL, 0" : cat("gs_stop_queues, ", qnames.size()),
+                     ", ms);\n"
+                     "}\n\n");
+    }
 }
 
 inline string CodeGen::ExportHeader() {
@@ -1285,7 +1307,8 @@ inline string CodeGen::ExportHeader() {
               "void goose_init(int argc, char **argv);\n"
               "void goose_exit(void);\n"
               "int goose_try(void (*call)(void *ctx), void *ctx, const uint8_t **msg, "
-              "int64_t *len);\n";
+              "int64_t *len);\n"
+              "int goose_stop(int64_t ms);\n";
     header += exportprotos;
     header += "#ifdef __cplusplus\n}\n#endif\n";
     return header;

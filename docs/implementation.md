@@ -6801,7 +6801,20 @@ are as the abort left them, so no Goose code may run on them. In state 3
 `goose_try` returns the static `gs_try_failed` message without calling the
 host's callback, and an export's entry check panics with it
 (`gs_export_refused`). `goose_exit` sets the state to 0, and `goose_init`
-runs `gs_init_globals` and `main` again. The message is freed at the next
+runs `gs_init_globals` and `main` again.
+
+**Stopping a failed program's workers.** `goose_stop` requires state 3 and
+calls `gs_stop` with the program's queues. It sets `gs_stopping`, then
+broadcasts each queue's condition and `gs_threads_done` under its mutex, and
+waits on `gs_threads_done` until no worker record remains or the time is
+up. A worker checks the flag (`gs_stop_point`) under the mutex it is about
+to wait on, so a broadcast after the flag is set cannot be missed, and at
+`gs_qput` and `gs_thread_start`; then it unlocks and jumps to the buffer
+`gs_thread_main` set before running it (`gs_stop_jump`), which releases its
+storage and removes its record as a return does. A contained worker's
+`gs_contain` is cleared there. `gs_rt_stop` clears the flag. On Linux,
+`gs_threads_done` is on the realtime clock where queues use the monotonic
+one, so `gs_stop` converts its deadline (`gs_threads_done_wait_until`). The message is freed at the next
 `gs_try` or in `gs_rt_release`.
 
 **Native stacks.** Recursion consumes only the native call stack (spec

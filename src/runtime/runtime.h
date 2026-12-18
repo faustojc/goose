@@ -1035,6 +1035,12 @@ GS_API void gs_qlimit(gs_queue *q, int64_t n, const char *file, int line);
 /* Frees a queue and the messages left in it, once no thread program can
    use it (goose_exit); gs_qinit makes it again. */
 GS_API void gs_qfree(gs_queue *q);
+/* Ends the workers of a program a goose_try left failed (goose_stop): each
+   at its next queue operation, or wait for or start of a worker, those
+   waiting on one of the `nqueues` queues or for a worker woken for it.
+   Waits up to ms milliseconds for none to run: 0 then, else 1, the request
+   standing until goose_exit. */
+GS_API int gs_stop(gs_queue *const *queues, int64_t nqueues, int64_t ms);
 
 #ifndef GS_RUNTIME_OBJECT
 

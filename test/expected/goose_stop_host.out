@@ -1,0 +1,10 @@
+42 with 2 workers
+main done
+double_it(4) = 8, workers 7
+goose_try = 1
+goose_stop(0) = 1
+goose_stop(10000) = 0
+42 with 2 workers
+main done
+after restart: double_it(5) = 10, workers 5
+host done

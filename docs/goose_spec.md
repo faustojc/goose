@@ -3783,8 +3783,22 @@ a `goose_try` returns 1 without calling `call`, its message saying so, and
 an export called directly is a runtime error. `goose_exit` and then
 `goose_init` start the program again, with its globals set up anew (above).
 A worker still running then keeps `goose_exit` from ending the program, as
-it always does, and nothing can tell it to stop, so such a program stays
-failed.
+it always does; the header's `goose_stop` ends a failed program's workers:
+
+```c
+int goose_stop(int64_t ms);
+```
+
+Each worker ends at its next queue operation (`qput`, `qget`, `qpoll`), wait
+for a worker, or start of one, where it is waiting there now as well: its
+storage is released as on a return, and its defers do not run. `goose_stop`
+waits up to `ms` milliseconds for no worker to run and returns 0 then,
+after which `goose_exit` may end the program; else 1, with the workers
+still asked to end, so that a later `goose_stop` may find them ended. A
+worker that reaches none of those points, in a loop of its own or a long
+`extern fn` call, keeps running. `goose_stop` on a program that has not
+failed is a runtime error, as is a call by anything but the host between
+its calls into Goose.
 Nothing outside the runtime is undone: what the ended call wrote through
 its parameters stays written, and resources it opened through `extern fn`
 stay open. Guard-page
@@ -3795,7 +3809,7 @@ into Goose; a `goose_try` inside another's `call` is a runtime error.
 
 An exported C symbol is emitted as written, as an `extern` one is, and must be a
 C identifier that is not a C keyword and that the program does not otherwise
-reserve (`main`, `goose_init`, `goose_exit`, `goose_try`, or a name beginning
+reserve (`main`, `goose_init`, `goose_exit`, `goose_try`, `goose_stop`, or a name beginning
 with `gs_`).
 
 The wrapper calls the normal generated Goose specialization, not its hidden

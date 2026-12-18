@@ -3111,7 +3111,7 @@ inline void TypeCheck::CheckExport(SFunction *sf) {
     if (!sf->generics.empty()) fail("cannot be generic");
     if (sf->cname.empty()) fail("needs a C symbol");
     if (sf->cname == "main" || sf->cname == "goose_init" || sf->cname == "goose_exit" ||
-        sf->cname == "goose_try")
+        sf->cname == "goose_try" || sf->cname == "goose_stop")
         fail(cat("C symbol ", sf->cname, " is reserved"));
     if (sf->cname.rfind("gs_", 0) == 0)
         fail("C symbols beginning with gs_ are reserved for Goose internals");

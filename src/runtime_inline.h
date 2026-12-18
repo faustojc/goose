@@ -1126,6 +1126,12 @@ GS_API void gs_qlimit(gs_queue *q, int64_t n, const char *file, int line);
 /* Frees a queue and the messages left in it, once no thread program can
    use it (goose_exit); gs_qinit makes it again. */
 GS_API void gs_qfree(gs_queue *q);
+/* Ends the workers of a program a goose_try left failed (goose_stop): each
+   at its next queue operation, or wait for or start of a worker, those
+   waiting on one of the `nqueues` queues or for a worker woken for it.
+   Waits up to ms milliseconds for none to run: 0 then, else 1, the request
+   standing until goose_exit. */
+GS_API int gs_stop(gs_queue *const *queues, int64_t nqueues, int64_t ms);
 
 )GSRT"
 R"GSRT(#ifndef GS_RUNTIME_OBJECT
@@ -4008,6 +4014,31 @@ static gs_mutex gs_threads_mutex = GS_MUTEX_INIT;
 static gs_cond gs_threads_done = GS_COND_INIT;
 
 )GSRT"
+R"GSRT(/* goose_stop (gs_stop, §7.11): set while a C host ends the workers of a
+   program a goose_try left failed, until goose_exit. A worker ends at the
+   next queue operation, wait for a worker or start of one it makes
+   (gs_stop_point), jumping back to gs_thread_main, which releases its
+   storage as for a return. Read atomically: a worker checks it under the
+   mutex it then waits on, and gs_stop broadcasts under that mutex after
+   setting it, so no wait misses it. */
+#ifdef _WIN32
+static volatile LONG gs_stopping;
+#define gs_stop_requested() (InterlockedCompareExchange(&gs_stopping, 0, 0) != 0)
+#define gs_stop_set(v)      InterlockedExchange(&gs_stopping, (v))
+#else
+static int gs_stopping;
+#define gs_stop_requested() __atomic_load_n(&gs_stopping, __ATOMIC_ACQUIRE)
+#define gs_stop_set(v)      __atomic_store_n(&gs_stopping, (v), __ATOMIC_RELEASE)
+#endif
+static GS_TLS jmp_buf *gs_stop_jump;
+
+)GSRT"
+R"GSRT(/* Whether the calling thread is a worker that goose_stop ends here. The
+   caller holds no lock when it calls gs_worker_stopped. */
+#define gs_stop_point() (gs_stop_jump && gs_stop_requested())
+static GS_NORETURN void gs_worker_stopped(void) { gs_longjmp(*gs_stop_jump, 1); }
+
+)GSRT"
 R"GSRT(/* The contained workers that aborted, from which thread_wait answers: a bit
    for each one's id, and the messages of their aborts (gs_fail) that no
    wait has taken yet, the first wait that asks for one taking it. Under
@@ -4071,10 +4102,17 @@ static void *gs_thread_main(void *p)
     gs_regions_begin(gs_workerregions);
     gs_native_stack_init();
     gs_current_thread_id = t->id;
-    int aborted = 0;
+    volatile int aborted = 0;
     gs_contained contain = { 0 };
-    if (t->contained) aborted = gs_run_contained(t, &contain);
-    else t->run(t->entry, t->args);
+    jmp_buf stopped;
+    if (gs_setjmp(stopped)) {
+        gs_contain = NULL;   /* goose_stop ended it, whether contained or not */
+    } else {
+        gs_stop_jump = &stopped;
+        if (t->contained) aborted = gs_run_contained(t, &contain);
+        else t->run(t->entry, t->args);
+    }
+    gs_stop_jump = NULL;
     t->release();
     free(t->args);
     gs_release_regions();
@@ -4128,6 +4166,12 @@ R"GSRT(GS_API int64_t gs_thread_start(void (*run)(void (*)(uint8_t *), uint8_t *
     }
     if (argsize) memcpy(t->args, args, (size_t)argsize);
     gs_mutex_lock(&gs_threads_mutex);
+    if (gs_stop_point()) {
+        gs_mutex_unlock(&gs_threads_mutex);
+        free(t->args);
+        free(t);
+        gs_worker_stopped();
+    }
     if (gs_numthreads == INT64_MAX) gs_panic("thread id space exhausted");
     int64_t id = gs_numthreads++;
     t->id = id;
@@ -4178,6 +4222,10 @@ R"GSRT(GS_API uint8_t gs_thread_wait(int64_t id, uint8_t **msg, int64_t *len,
         gs_abort(err, file, line);
     }
     for (;;) {
+        if (gs_stop_point()) {
+            gs_mutex_unlock(&gs_threads_mutex);
+            gs_worker_stopped();
+        }
         gs_thread *t = gs_threads;
         while (t && t->id != id) t = t->next;
         if (!t) break;
@@ -4276,6 +4324,7 @@ R"GSRT(GS_API void gs_qinit(gs_queue *q) {
 R"GSRT(/* Allocates and copies before it takes the lock, so the lock is held only
    to check the limit and link the node. */
 GS_API uint8_t gs_qput(gs_queue *q, const void *data, int64_t size) {
+    if (gs_stop_point()) gs_worker_stopped();
     struct gs_qstate *s = *q;
     gs_qnode *n = (gs_qnode *)malloc(sizeof(gs_qnode) + (size_t)size);
     if (!n) gs_panic("out of memory in qput");
@@ -4310,7 +4359,14 @@ static gs_qnode *gs_qtake(struct gs_qstate *s) {
 R"GSRT(GS_API gs_qnode *gs_qget(gs_queue *q) {
     struct gs_qstate *s = *q;
     gs_mutex_lock(&s->mutex);
-    while (!s->head) gs_cond_wait(&s->cond, &s->mutex);
+    for (;;) {
+        if (gs_stop_point()) {
+            gs_mutex_unlock(&s->mutex);
+            gs_worker_stopped();
+        }
+        if (s->head) break;
+        gs_cond_wait(&s->cond, &s->mutex);
+    }
     gs_qnode *n = gs_qtake(s);
     gs_mutex_unlock(&s->mutex);
     return n;
@@ -4323,8 +4379,13 @@ R"GSRT(GS_API gs_qnode *gs_qwait(gs_queue *q, int64_t ms) {
     if (ms > INT64_MAX / 2000000) ms = INT64_MAX / 2000000;
     int64_t deadline = ms > 0 ? gs_qclock_ns() + ms * 1000000 : 0;
     gs_mutex_lock(&s->mutex);
-    while (!s->head && ms > 0 &&
-           gs_cond_wait_until(&s->cond, &s->mutex, deadline)) {}
+    for (;;) {
+        if (gs_stop_point()) {
+            gs_mutex_unlock(&s->mutex);
+            gs_worker_stopped();
+        }
+        if (s->head || ms <= 0 || !gs_cond_wait_until(&s->cond, &s->mutex, deadline)) break;
+    }
     gs_qnode *n = s->head ? gs_qtake(s) : NULL;
     gs_mutex_unlock(&s->mutex);
     return n;
@@ -4360,6 +4421,59 @@ GS_API void gs_qfree(gs_queue *q) {
 R"GSRT(#endif  /* GS_NEED_THREADS */
 
 )GSRT"
+R"GSRT(#if GS_NEED_THREADS
+/* gs_cond_wait_until for gs_threads_done, which is on the default clock
+   where a queue's waits on the monotonic one (gs_qinit): on Linux the
+   deadline is turned into a time on that clock. */
+static int gs_threads_done_wait_until(int64_t deadline) {
+#if defined(_WIN32) || defined(__APPLE__)
+    return gs_cond_wait_until(&gs_threads_done, &gs_threads_mutex, deadline);
+#else
+    int64_t left = deadline - gs_qclock_ns();
+    if (left <= 0) return 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    int64_t ns = (int64_t)ts.tv_nsec + left % 1000000000;
+    ts.tv_sec += (time_t)(left / 1000000000 + ns / 1000000000);
+    ts.tv_nsec = (long)(ns % 1000000000);
+    pthread_cond_timedwait(&gs_threads_done, &gs_threads_mutex, &ts);
+    return 1;
+#endif
+}
+#endif
+
+)GSRT"
+R"GSRT(/* goose_stop (§7.11): asks the workers to end where they next use a queue
+   or wait for or start a worker (gs_stop_point), wakes those waiting on the
+   program's queues or for a worker, and waits up to ms milliseconds for
+   none to run. 1 if one still does then. */
+GS_API int gs_stop(gs_queue *const *queues, int64_t nqueues, int64_t ms) {
+#if GS_NEED_THREADS
+    gs_stop_set(1);
+    for (int64_t i = 0; i < nqueues; i++) {
+        struct gs_qstate *s = *queues[i];
+        if (!s) continue;
+        gs_mutex_lock(&s->mutex);
+        gs_cond_broadcast(&s->cond);
+        gs_mutex_unlock(&s->mutex);
+    }
+    if (ms > INT64_MAX / 2000000) ms = INT64_MAX / 2000000;
+    int64_t deadline = gs_qclock_ns() + (ms > 0 ? ms * 1000000 : 0);
+    gs_mutex_lock(&gs_threads_mutex);
+    gs_cond_broadcast(&gs_threads_done);
+    while (gs_threads && gs_threads_done_wait_until(deadline)) {}
+    int running = gs_threads != NULL;
+    gs_mutex_unlock(&gs_threads_mutex);
+    return running;
+#else
+    (void)queues;
+    (void)nqueues;
+    (void)ms;
+    return 0;
+#endif
+}
+
+)GSRT"
 R"GSRT(/* The records of the thread programs that aborted go with the program
    whose workers they were, so that a program started next in the process
    gets ids and thread_wait answers of its own; then main's part
@@ -4379,6 +4493,7 @@ GS_API void gs_rt_stop(void) {
     gs_abortbits = NULL;
     gs_abortbytes = 0;
     gs_numthreads = 0;
+    gs_stop_set(0);
     gs_mutex_unlock(&gs_threads_mutex);
 #endif
     gs_rt_release();

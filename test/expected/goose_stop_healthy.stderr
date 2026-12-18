@@ -1,0 +1,1 @@
+goose_stop ends the workers of a program a goose_try call left failed, and this one has not failed
